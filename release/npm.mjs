@@ -28,7 +28,7 @@ export function prepare(_, { cwd, nextRelease }) {
   const file = join(cwd, "package.json");
   const pkg = JSON.parse(readFileSync(file, "utf8"));
   if (
-    pkg.name !== "velity-bot-node" ||
+    pkg.name !== "velity" ||
     pkg.version !== "0.0.0-development" ||
     pkg.repository.url !== "git+https://github.com/" + repo + ".git" ||
     pkg.publishConfig.access !== "public" ||
@@ -88,7 +88,7 @@ export async function verifyRegistry(
   while (now() < deadline) {
     let response;
     try {
-      response = await request(registry + "velity-bot-node/" + version, {
+      response = await request(registry + "velity/" + version, {
         redirect: "error",
         cache: "no-store",
         signal: AbortSignal.timeout(10000),
@@ -99,14 +99,14 @@ export async function verifyRegistry(
     if (response?.ok) {
       const pkg = await response.json();
       if (
-        pkg.name !== "velity-bot-node" ||
+        pkg.name !== "velity" ||
         pkg.version !== version ||
         pkg.dist?.integrity !== expected
       )
         throw new Error("Registry integrity mismatch");
       return {
         name: "npm",
-        url: "https://www.npmjs.com/package/velity-bot-node/v/" + version,
+        url: "https://www.npmjs.com/package/velity/v/" + version,
       };
     }
     if (response) {

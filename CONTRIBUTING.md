@@ -21,7 +21,7 @@ Use a Conventional Commit title such as `fix: preserve the reply key after a tim
 
 ## Releases
 
-Maintainers protect main, require the title and all three verification jobs, disallow direct pushes and use squash merges. Restrict the npm environment to main. Keep forks on GitHub-hosted runners, with no organization runner access. Configure npm trusted publishing for this repository, release.yml and the npm environment. After verifying ownership and the publisher, set the NPM_RELEASE_ENABLED repository variable to `true`. Run Verify and release on main for the initial release. This manual trigger runs the same checks and version calculation as a push. It cannot choose a version or publish another branch. No long-lived registry token is needed.
+Maintainers protect main, require the title and all three verification jobs, disallow direct pushes and use squash merges. Restrict the npm environment to main. Keep forks on GitHub-hosted runners, with no organization runner access. Configure npm trusted publishing for the `velity` package, the `velity-app/velity-bot-node` repository, `release.yml` and the `npm` environment. Version tags continue from the 1.x SDK. Never publish a new build under the former package name. After verifying ownership and the publisher, set the NPM_RELEASE_ENABLED repository variable to `true`. Run Verify and release on main for the initial release. This manual trigger runs the same checks and version calculation as a push. It cannot choose a version or publish another branch. No long-lived registry token is needed.
 
 The release toolchain has its own [manifest](release/package.json) and lockfile. On Node.js 26.15.1 run the regular checks above, then run the following checks without credentials.
 

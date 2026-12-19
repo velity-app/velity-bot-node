@@ -1,43 +1,30 @@
-# Velity Bot SDK for Node.js
+# Velity for Node.js
 
-Build a bot in TypeScript or JavaScript and run it on infrastructure you control. The client uses native Node.js HTTP APIs with no runtime dependencies.
-
-Use Node.js 22.14+ with ESM. The [separate release tools](CONTRIBUTING.md#releases) run on Node.js 26.15.1. This SDK uses long polling. You need access to a Velity Bot API endpoint and a bot token to run your own bot. Install the public package with npm.
+Build a bot in JavaScript or TypeScript. Your code runs on your own infrastructure. The SDK runs on Node.js 22.14+ with ESM and has no runtime dependencies.
 
 ```sh
-npm install velity-bot-node
+npm i velity
 ```
-
-[API examples](#handle-a-command) · [Release notes](https://github.com/velity-app/velity-bot-node/releases) · [npm](https://www.npmjs.com/package/velity-bot-node)
-
-## Try it locally
-
-```sh
-npm ci
-npm test
-npm run check:package
-```
-
-Tests supply a local server and synthetic events. No account or credentials are required. To use this checkout from another project, run `npm pack` after building and install the resulting tarball there.
 
 ## Handle a command
 
-Set `VELITY_BOT_API` to the API root supplied by your operator including `/v1`. Supply `VELITY_BOT_TOKEN` through your environment. Use HTTPS outside local tests. Register the command on the server before running the [ping example](examples/ping.mjs).
+Create a bot under Settings → Bot. Save its one-time token in your secret manager and expose it to your process as `VELITY_BOT_TOKEN`. The [ping example](https://github.com/velity-app/velity-bot-node/blob/main/examples/ping.mjs) registers one command and answers it in the conversation where it was invoked.
 
 ```js
-import { Bot } from "velity-bot-node"
+import { Client } from "velity"
 
-const bot = new Bot({
-  token: process.env.VELITY_BOT_TOKEN,
-  baseUrl: process.env.VELITY_BOT_API,
+const client = new Client(process.env.VELITY_BOT_TOKEN)
+
+client.on("command", ctx => {
+  if (ctx.name === "ping") return ctx.send("pong")
 })
-await bot.setCommands([{ name: "ping", description: "Check whether the bot is available" }])
-bot.command("ping", async ctx => {
-  await ctx.reply("pong")
-})
-process.once("SIGTERM", () => bot.stop())
-await bot.start()
+
+process.once("SIGTERM", () => client.stop())
+await client.setCommands([{ name: "ping", description: "Check availability" }])
+await client.start()
 ```
+
+The client connects to `bot.velity.app` over HTTPS on port 443 and receives events by long polling. You need no inbound port. Runtime access depends on the Bot API being enabled and reachable.
 
 Use `setCommands` to replace the command list for your bot. Register up to 50 unique names without the leading slash. Use a lowercase ASCII letter first, then lowercase letters, digits or underscores for a total of at most 32 characters. A group command can target the bot explicitly with `/ping@username`. If several bots register a name, the user selects a recipient.
 
@@ -48,38 +35,48 @@ Use `setCommands` to replace the command list for your bot. Register up to 50 un
 - A comment mention contains the invoking comment and its public parent post. Reply once in that thread. Access is checked again if the author changes visibility.
 - A media reference contains only an ID and kind. View-once messages are excluded. Unknown fields, embedded replies and view-once flags fail validation before dispatch.
 
-Register handlers before calling `start()`.
+## Events
+
+Register listeners with `client.on(name, listener)`. The event name determines the TypeScript type of `ctx`. Every context has `updateId`, the full `event` and a `send` function bound to the current interaction.
+
+| Event | Fields on the context | Where `ctx.send()` goes |
+| --- | --- | --- |
+| `command` | `name`, `args`, `chatId` | Reply to the selected command |
+| `message` | `text`, `chatId` | Reply to the message |
+| `chatStarted` | `chatId` | The newly authorized conversation |
+| `groupAdded` | `chatId` | The group that added the bot |
+| `commentMention` | `text`, `post` | A single reply in the public comment thread |
 
 ```js
-bot.onStart(async ({ event, reply }) => {
-  if (event.kind === "group.added") await reply("Ready. Try /ping.")
+client.on("groupAdded", ctx => ctx.send("Ready. Try /ping."))
+
+client.on("message", ctx => {
+  if (ctx.text === "help") return ctx.send("Use /ping to check availability.")
 })
-bot.onMessage(async ({ event, reply }) => {
-  if (event.text === "help") await reply("Use /ping to check my status.")
-})
-bot.onComment(async ({ event, reply }) => {
-  if (event.text.includes("count")) {
-    await reply(`This post has ${event.post.media.length} attachments.`)
-  }
-})
+
+client.on("commentMention", ctx =>
+  ctx.send(`This post has ${ctx.post.media.length} attachments.`)
+)
 ```
 
-Use `await bot.moderate(event, "pin", 1)` inside a message or command handler to pin the triggering message for one day. Other allowed durations are 7 and 30 days. The `"delete"` action targets that message and `"remove"` targets its sender. Each action requires its own grant. A missing grant can produce a 403 response.
+Register listeners before `start()`. Each event runs a snapshot of its listeners in registration order, once per function reference. Remove a listener with `client.off(name, listener)`. Return or await your asynchronous work. A failed listener stops the remaining listeners and leaves the event unacknowledged.
+
+Use `await client.moderate(ctx.event, "pin", 1)` inside a message or command handler to pin the triggering message for one day. Other allowed durations are 7 and 30 days. The `"delete"` action targets that message and `"remove"` targets its sender. Each action requires its own grant. A missing grant can produce a 403 response.
 
 ## Files and avatars
 
 ```js
-const file = await bot.upload(Buffer.from("Report ready"), {
+const file = await client.upload(Buffer.from("Report ready"), {
   kind: "file",
   mime: "text/plain",
 })
-await bot.sendMessage(chatId, "report.txt", {
+await client.sendMessage(chatId, "report.txt", {
   media: [file],
   idempotencyKey: operationId,
 })
 ```
 
-Use an authorized chat ID and a stable operation ID from your application. Retain the uploaded reference for retries. Each attachment can bind to one message. For inbound attachments use `await bot.getMedia(event, file)` during the handler. Treat returned URLs as sensitive and avoid logging them.
+Inside a chat listener, use `await ctx.send("report.txt", { media: [file] })` instead of addressing a chat manually. For independent sends, use an authorized chat ID and a stable operation ID from your application. Retain the uploaded reference for retries. Each attachment can bind to one message. For inbound attachments use `await client.getMedia(ctx.event, file)` during the handler. Treat returned URLs as sensitive and avoid logging them.
 
 - `upload` accepts bytes for a file, image or audio clip. The server enforces the same media policy as for regular accounts. Each bot has its own quota.
 - `uploadVideo(init, segments)` accepts pre-segmented fragmented MP4 bytes. Prepare the initialization segment and ordered media segments before calling it.
@@ -88,13 +85,19 @@ Use an authorized chat ID and a stable operation ID from your application. Retai
 ## Delivery and recovery
 
 - Run one receiver per bot. Processing is sequential. Calling `stop()` interrupts a waiting poll and lets a running handler finish.
-- Use the original event object inside the handler. The SDK attaches the current receipt to replies, moderation and attachment reads. Retained callbacks and copies of the event cannot reuse that receipt. Upgrade the server and SDK together when moving from an earlier preview. The API now requires both `updateId` and `deliveryId` on event actions.
+- Use the original event object inside the handler. The SDK attaches the current receipt to replies, moderation and attachment reads. Retained callbacks and copies of the event cannot reuse that receipt. Upgrade the server and SDK together when moving from an earlier preview. The API requires both `updateId` and `deliveryId` on event actions.
 - Await each reply. Successful handlers and recognized events without a registered handler are acknowledged. The client renews a running handler’s lease every four seconds within the event lifetime. A thrown error stops the loop without acknowledging the event.
 - The service queues up to 128 pending events per bot. When full, it skips new deliveries and preserves the original messages in chat.
 - Delivery may repeat before the 15-minute expiry. Replies use stable keys derived from the update ID and reply order. Supply an explicit `idempotencyKey` if your reply order varies. Persist your own record for external effects.
-- Polling retries temporary network failures and rate limits with jitter. After a successful handler, the client makes at most three attempts to acknowledge the same receipt, with a two-second timeout each. It stops on a stale receipt, explicit shutdown or a requested delay above one second. A lost acknowledgement can still cause redelivery. Deduplicate external effects by update ID. A revoked key, incompatible event, failed handler or failed acknowledgement rejects `start()`. Inspect the error without logging credentials or user content.
+- Polling retries temporary network failures and rate limits with jitter. After a successful handler, the client makes at most three attempts to acknowledge the same receipt, with a two-second timeout each. It stops retrying on a stale receipt or a requested delay above one second. A lost acknowledgement can still cause redelivery. Deduplicate external effects by update ID. A revoked key, incompatible event, failed handler or failed acknowledgement rejects `start()`. Inspect the error without logging credentials or user content.
 - Keep tokens outside source control. Rotate a compromised token and restart the receiver with the new one.
+
+## Migrating from velity-bot-node 1.x
+
+Install `velity` and import `Client`. Pass only your token to the constructor. Replace named command handlers with `client.on("command", ctx => …)` and check `ctx.name`. Replace `onStart` with `chatStarted` and `groupAdded`, `onMessage` with `message`, and `onComment` with `commentMention`. Use `ctx.send` for replies. Stop the old receiver before switching.
 
 ## Contributing
 
-See [contribution guidelines](CONTRIBUTING.md), [community standards](CODE_OF_CONDUCT.md) and [private security reporting](SECURITY.md). Released under the [MIT license](LICENSE).
+Run `npm ci --ignore-scripts`, `npm test` and `npm run check:package` in a checkout. Tests use synthetic events. For integration tests only, `Client.local(testToken, port)` connects to IPv4 loopback over HTTP. Pass `{ tls: true }` as a third argument for a trusted local HTTPS server. Never use a real token with a test server.
+
+[Contribution guidelines](https://github.com/velity-app/velity-bot-node/blob/main/CONTRIBUTING.md) · [Community standards](https://github.com/velity-app/velity-bot-node/blob/main/CODE_OF_CONDUCT.md) · [Private security reporting](https://github.com/velity-app/velity-bot-node/security/advisories/new) · [Release notes](https://github.com/velity-app/velity-bot-node/releases) · [MIT license](LICENSE)

@@ -52,7 +52,7 @@ try {
     [
       "--input-type=module",
       "-e",
-      "import { Bot } from 'velity-bot-node'; if(typeof Bot !== 'function') process.exit(1)",
+      "import { Client } from 'velity'; if(typeof Client !== 'function') process.exit(1)",
     ],
     { cwd: dir },
   );
@@ -60,9 +60,21 @@ try {
   writeFileSync(
     consumer,
     `
-    import { Bot } from "velity-bot-node";
-    const bot = new Bot({ token: "fixture", baseUrl: "https://example.invalid/v1" });
-    bot.command("ping", async ({ reply }) => { await reply("pong"); });
+    import { Client } from "velity";
+    const bot = new Client("fixture");
+    bot.on("command", ctx => ctx.send(ctx.name + ctx.args));
+    bot.on("message", ctx => ctx.send(ctx.text, {media: []}));
+    bot.on("groupAdded", ctx => ctx.send(ctx.chatId));
+    bot.on("chatStarted", ctx => ctx.send(ctx.chatId));
+    bot.on("commentMention", async ctx => {
+      const {commentId} = await ctx.send(ctx.post.text);
+      // @ts-expect-error comments cannot include attachments
+      await ctx.send(commentId, {media: []});
+    });
+    // @ts-expect-error unsupported events are not silently ignored
+    bot.on("other", () => {});
+    // @ts-expect-error commands have no comment thread
+    bot.on("command", ctx => ctx.send(ctx.post.text));
     // @ts-expect-error proactive sends must carry an idempotency key
     bot.sendMessage("chat", "hi");
   `,
