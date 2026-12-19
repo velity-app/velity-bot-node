@@ -76,13 +76,27 @@ export function publish(_, context) {
   return verifyRegistry(nextRelease.version, expected);
 }
 
-async function verifyRegistry(version, expected) {
-  for (let i = 0; i < 10; i++) {
-    const response = await fetch(registry + "velity-bot-node/" + version, {
-      redirect: "error",
-      signal: AbortSignal.timeout(10000),
-    });
-    if (response.ok) {
+// npm may acknowledge the upload minutes before it exposes the version.
+// Retry only the public read. Never issue a second publish for the same tag.
+export async function verifyRegistry(
+  version,
+  expected,
+  { request = fetch, pause = sleep, now = Date.now } = {},
+) {
+  const deadline = now() + 8 * 60_000;
+  let attempts = 0;
+  while (now() < deadline) {
+    let response;
+    try {
+      response = await request(registry + "velity-bot-node/" + version, {
+        redirect: "error",
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch (err) {
+      if (!(err instanceof TypeError) && err.name !== "TimeoutError") throw err;
+    }
+    if (response?.ok) {
       const pkg = await response.json();
       if (
         pkg.name !== "velity-bot-node" ||
@@ -95,7 +109,16 @@ async function verifyRegistry(version, expected) {
         url: "https://www.npmjs.com/package/velity-bot-node/v/" + version,
       };
     }
-    await sleep(3000);
+    if (response) {
+      await response.body?.cancel();
+      if (![404, 408, 429].includes(response.status) && response.status < 500)
+        throw new Error("Registry rejected verification: " + response.status);
+    }
+    if (attempts++ % 6 === 0)
+      console.log("Waiting for npm registry visibility", version);
+    await pause(Math.min(10000, Math.max(0, deadline - now())));
   }
-  throw new Error("Published version not visible in registry");
+  throw new Error(
+    "Published version not visible after eight minutes. Check npm before retrying.",
+  );
 }
