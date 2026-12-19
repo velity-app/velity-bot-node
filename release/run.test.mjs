@@ -127,7 +127,7 @@ test("prepare validates and packs the final version in an isolated directory", (
     readFileSync(join(cwd, "verified.tgz")).subarray(0, 2),
     Buffer.from([31, 139]),
   );
-  assert.equal(metadata[0].id, "velity-bot-node@1.2.3");
+  assert.equal(metadata[0].id, "velity@1.2.3");
   const file = join(cwd, "package.json");
   const pkg = JSON.parse(readFileSync(file, "utf8"));
   writeFileSync(
@@ -145,13 +145,13 @@ test("registry checks tolerate delayed publication without resubmitting", async 
       elapsed += ms;
     },
     request: async (url, opts) => {
-      assert.equal(url, "https://registry.npmjs.org/velity-bot-node/1.0.0");
+      assert.equal(url, "https://registry.npmjs.org/velity/1.0.0");
       assert.equal(opts.redirect, "error");
       if (!elapsed) throw new TypeError("offline");
       if (elapsed < 30000) return new Response(null, { status: 503 });
       if (elapsed < 90000) return new Response(null, { status: 404 });
       return Response.json({
-        name: "velity-bot-node",
+        name: "velity",
         version: "1.0.0",
         dist: { integrity: "sha512-expected" },
       });

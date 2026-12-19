@@ -7,7 +7,7 @@ import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Bot } from "../dist/index.js";
+import { Client } from "../dist/index.js";
 
 // Node reads NODE_EXTRA_CA_CERTS at startup. Only trust the disposable certificate
 // inside a fresh test process. Never disable TLS verification.
@@ -117,10 +117,7 @@ basicConstraints = critical,CA:FALSE
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
     }
-    const bot = new Bot({
-      baseUrl: "https://127.0.0.1:" + api.address().port + "/v1",
-      token,
-    });
+    const bot = Client.local(token, api.address().port, { tls: true });
     const upload = () => bot.upload(file, { kind: "file", mime: "text/plain" });
     assert.deepEqual(await upload(), { id: "upload", kind: "file" });
     redirect = true;

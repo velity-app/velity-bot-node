@@ -1,5 +1,5 @@
 {
-  "name": "velity-bot-node",
+  "name": "velity",
   "description": "TypeScript client for building Velity bots on Node.js",
   "version": "0.0.0-development",
   "type": "module",

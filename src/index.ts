@@ -37,23 +37,35 @@ export interface Receipt {
   updateId: string;
   deliveryId: string;
 }
-export interface Context {
-  event: Update;
+export type SendOptions = { idempotencyKey?: string; media?: Attachment[] };
+type ChatContext<T extends Update | Started> = {
+  event: T;
   updateId: string;
-  reply(
-    text: string,
-    options?: { idempotencyKey?: string },
-  ): Promise<{ messageId: string }>;
-}
-export type CommentContext = {
-  event: Mention;
-  reply: (text: string) => Promise<{ commentId: string }>;
+  chatId: string;
+  send(text: string, options?: SendOptions): Promise<{ messageId: string }>;
 };
-export type StartContext = {
-  event: Started;
-  reply: (text: string) => Promise<{ messageId: string }>;
+export type Events = {
+  command: ChatContext<Extract<Update, { kind: "command" }>> & {
+    name: string;
+    args: string;
+  };
+  message: ChatContext<Extract<Update, { kind: "message.created" }>> & {
+    text: string;
+  };
+  chatStarted: ChatContext<Extract<Started, { kind: "chat.started" }>>;
+  groupAdded: ChatContext<Extract<Started, { kind: "group.added" }>>;
+  commentMention: {
+    event: Mention;
+    updateId: string;
+    text: string;
+    post: Mention["post"];
+    send(text: string): Promise<{ commentId: string }>;
+  };
 };
-type Handler = (ctx: Context) => Promise<unknown> | void;
+export type Context<K extends keyof Events> = Events[K];
+type Handler<K extends keyof Events> = (
+  ctx: Context<K>,
+) => void | Promise<unknown>;
 export class BotError extends Error {
   constructor(
     public readonly status: number,
@@ -254,20 +266,49 @@ function describe(bytes: Uint8Array) {
     checksum: createHash("sha256").update(bytes).digest("hex"),
   };
 }
-export class Bot {
-  #base: string;
+export class Client {
+  #base = "https://bot.velity.app/v1";
   #token: string;
-  #commands = new Map<string, Handler>();
-  #message?: Handler;
-  #comment?: (ctx: CommentContext) => Promise<unknown> | void;
-  #started?: (ctx: StartContext) => Promise<unknown> | void;
-  onComment(handler: (ctx: CommentContext) => Promise<unknown> | void) {
-    this.#comment = handler;
+  #listeners: { [K in keyof Events]: Set<Handler<K>> } = {
+    command: new Set(),
+    message: new Set(),
+    chatStarted: new Set(),
+    groupAdded: new Set(),
+    commentMention: new Set(),
+  };
+  constructor(token: string) {
+    if (!id(token) || token.length > 128)
+      throw new Error("Invalid bot credential");
+    this.#token = token;
+  }
+  /** Use only with a test credential and a gateway on this machine. */
+  static local(token: string, port: number, options: { tls?: boolean } = {}) {
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+      throw new RangeError("Invalid loopback port");
+    const client = new Client(token);
+    client.#base =
+      (options.tls ? "https" : "http") + "://127.0.0.1:" + port + "/v1";
+    return client;
+  }
+  #handlers<K extends keyof Events>(name: K, handler: Handler<K>) {
+    if (!Object.hasOwn(this.#listeners, name) || typeof handler !== "function")
+      throw new TypeError("Invalid event or listener");
+    return this.#listeners[name];
+  }
+  /** Listeners run in registration order. A failure stops delivery before acknowledgement. */
+  on<K extends keyof Events>(name: K, handler: Handler<K>) {
+    this.#handlers(name, handler).add(handler);
     return this;
   }
-  onStart(handler: (ctx: StartContext) => Promise<unknown> | void) {
-    this.#started = handler;
+  off<K extends keyof Events>(name: K, handler: Handler<K>) {
+    this.#handlers(name, handler).delete(handler);
     return this;
+  }
+  async #emit<K extends keyof Events>(name: K, ctx: Events[K]) {
+    for (const listener of [...this.#listeners[name]]) {
+      this.#receipt(ctx.event);
+      await listener(ctx);
+    }
   }
   async setCommands(commands: { name: string; description: string }[]) {
     if (
@@ -468,33 +509,6 @@ export class Bot {
     return receipt;
   }
   #running?: AbortController;
-  constructor({ token, baseUrl }: { token: string; baseUrl: string }) {
-    const url = new URL(baseUrl);
-    if (
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash ||
-      (url.protocol !== "https:" &&
-        !(
-          url.protocol === "http:" &&
-          ["127.0.0.1", "[::1]"].includes(url.hostname)
-        ))
-    )
-      throw new Error("Use HTTPS or a loopback test server");
-    if (!id(token) || token.length > 128)
-      throw new Error("Invalid bot credential");
-    this.#token = token;
-    this.#base = url.href.replace(/\/+$/, "");
-  }
-  command(name: string, handler: Handler) {
-    this.#commands.set(name, handler);
-    return this;
-  }
-  onMessage(handler: Handler) {
-    this.#message = handler;
-    return this;
-  }
   async #request(
     path: string,
     body?: unknown,
@@ -578,13 +592,17 @@ export class Bot {
         await this.#request("/actions/renew", receipt);
       }
     })().catch((error) => {
+      this.#receipts.delete(event);
       lost = error;
     });
     try {
       if (event.kind === "comment.mention") {
-        await this.#comment?.({
+        await this.#emit("commentMention", {
           event,
-          reply: async (text) => {
+          updateId: receipt.updateId,
+          text: event.text,
+          post: event.post,
+          send: async (text) => {
             const data = await this.#request("/actions/reply-comment", {
               ...this.#receipt(event),
               commentId: event.commentId,
@@ -596,36 +614,45 @@ export class Bot {
             return { commentId: data.commentId };
           },
         });
-      } else if (
-        event.kind === "chat.started" ||
-        event.kind === "group.added"
-      ) {
-        await this.#started?.({
-          event,
-          reply: (text) =>
-            this.sendMessage(event.chatId, text, {
-              event,
-              idempotencyKey: event.updateId + "_welcome",
-            }),
-        });
       } else {
-        const handler =
-          event.kind === "command"
-            ? this.#commands.get(event.command.name)
-            : this.#message;
-
         let index = 0;
-        await handler?.({
-          event,
-          updateId: event.updateId,
-          reply: (text, options) =>
-            this.sendMessage(event.chatId, text, {
+        const { chatId } = event;
+        const messageId = "messageId" in event ? event.messageId : undefined;
+        const context = {
+          updateId: receipt.updateId,
+          chatId,
+          send: (text: string, options?: SendOptions) =>
+            this.sendMessage(chatId, text, {
               idempotencyKey:
-                options?.idempotencyKey ?? event.updateId + "_reply_" + ++index,
-              replyToMessageId: event.messageId,
+                options?.idempotencyKey ??
+                receipt.updateId + "_reply_" + ++index,
+              replyToMessageId: messageId,
+              media: options?.media,
               event,
             }),
-        });
+        };
+        switch (event.kind) {
+          case "chat.started":
+            await this.#emit("chatStarted", { ...context, event });
+            break;
+          case "group.added":
+            await this.#emit("groupAdded", { ...context, event });
+            break;
+          case "command":
+            await this.#emit("command", {
+              ...context,
+              event,
+              ...event.command,
+            });
+            break;
+          case "message.created":
+            await this.#emit("message", {
+              ...context,
+              event,
+              text: event.text,
+            });
+            break;
+        }
       }
     } finally {
       this.#receipts.delete(event);
