@@ -1,0 +1,47 @@
+{
+  "name": "velity-bot-node",
+  "description": "TypeScript client for building Velity bots on Node.js",
+  "version": "0.0.0-development",
+  "type": "module",
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/velity-app/velity-bot-node.git"
+  },
+  "bugs": {
+    "url": "https://github.com/velity-app/velity-bot-node/issues"
+  },
+  "homepage": "https://github.com/velity-app/velity-bot-node#readme",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "build": "tsc",
+    "lint": "prettier --check src tests examples scripts \"release/*.mjs\"",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test tests/*.test.mjs",
+    "check:upload": "npm run build && node scripts/check-upload.mjs",
+    "check:package": "npm run build && node scripts/check-package.mjs",
+    "release": "node release/run.mjs",
+    "check:release": "node --test release/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.15",
+    "prettier": "3.8.1",
+    "typescript": "5.9.3"
+  }
+}

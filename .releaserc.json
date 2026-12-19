@@ -1,0 +1,9 @@
+{
+  "branches": ["main"],
+  "plugins": [
+    ["@semantic-release/commit-analyzer", {"preset":"conventionalcommits"}],
+    ["@semantic-release/release-notes-generator", {"preset":"conventionalcommits"}],
+    "./release/npm.mjs",
+    ["@semantic-release/github", {"successComment":false,"failComment":false,"releasedLabels":false}]
+  ]
+}

@@ -1,0 +1,84 @@
+name: Verify and release
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check conventional PR title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|refactor|docs|test|ci|chore|build|style|revert)(\([A-Za-z0-9_.-]+\))?!?: .+'
+          [[ "$TITLE" =~ $pattern ]] || { echo "Use a Conventional Commit title"; exit 1; }
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, '26.15.1']
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm audit
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run check:upload
+      - run: npm run check:package
+      - name: Verify release tooling without credentials
+        if: matrix.node == '26.15.1'
+        run: |
+          npm ci --prefix release --ignore-scripts
+          npm audit --prefix release
+          npm run check:release
+  publish:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'velity-app/velity-bot-node' && vars.NPM_RELEASE_ENABLED == 'true'
+    needs: [title, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: npm-production
+      cancel-in-progress: false
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26.15.1
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm ci --prefix release --ignore-scripts
+      - run: npm audit && npm audit --prefix release
+      - run: npm run check:package
+      - name: Publish the verified revision
+        run: |
+          current="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "A newer revision is on main. Skipping this release."
+            exit 0
+          fi
+          npm run release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
