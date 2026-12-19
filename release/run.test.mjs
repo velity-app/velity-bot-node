@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getLogger, resolveConfig } from "@semantic-release/core";
-import { prepare, publish, verifyConditions } from "./npm.mjs";
+import { prepare, publish, verifyConditions, verifyRegistry } from "./npm.mjs";
 
 test("only the OIDC main workflow may publish the checked revision", () => {
   const env = {
@@ -135,4 +135,49 @@ test("prepare validates and packs the final version in an isolated directory", (
     JSON.stringify({ ...pkg, version: "0.0.0-development", name: "other" }),
   );
   assert.throws(() => prepare({}, { cwd, nextRelease }), /manifest/);
+});
+
+test("registry checks tolerate delayed publication without resubmitting", async () => {
+  let elapsed = 0;
+  const options = {
+    now: () => elapsed,
+    pause: async (ms) => {
+      elapsed += ms;
+    },
+    request: async (url, opts) => {
+      assert.equal(url, "https://registry.npmjs.org/velity-bot-node/1.0.0");
+      assert.equal(opts.redirect, "error");
+      if (!elapsed) throw new TypeError("offline");
+      if (elapsed < 30000) return new Response(null, { status: 503 });
+      if (elapsed < 90000) return new Response(null, { status: 404 });
+      return Response.json({
+        name: "velity-bot-node",
+        version: "1.0.0",
+        dist: { integrity: "sha512-expected" },
+      });
+    },
+  };
+  const result = await verifyRegistry("1.0.0", "sha512-expected", options);
+  assert.equal(result.name, "npm");
+  assert.equal(elapsed, 90000);
+  await assert.rejects(
+    verifyRegistry("1.0.0", "different", options),
+    /integrity mismatch/,
+  );
+  assert.equal(elapsed, 90000);
+  await assert.rejects(
+    verifyRegistry("1.0.0", "sha512-expected", {
+      ...options,
+      request: async () => new Response(null, { status: 403 }),
+    }),
+    /403/,
+  );
+  await assert.rejects(
+    verifyRegistry("1.0.0", "sha512-expected", {
+      ...options,
+      request: async () => new Response(null, { status: 404 }),
+    }),
+    /eight minutes/,
+  );
+  assert.equal(elapsed, 570000);
 });

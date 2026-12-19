@@ -77,6 +77,8 @@ try {
       "NodeNext",
       "--target",
       "ES2022",
+      "--types",
+      "node",
       "--typeRoots",
       join(process.cwd(), "node_modules/@types"),
       consumer,
