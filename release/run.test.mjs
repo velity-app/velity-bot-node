@@ -106,6 +106,7 @@ test("prepare validates and packs the final version in an isolated directory", (
     "LICENSE",
     "dist",
     "scripts",
+    "examples",
   ]) {
     cpSync(path, join(cwd, path), { recursive: true });
   }

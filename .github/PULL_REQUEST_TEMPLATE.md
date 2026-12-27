@@ -4,4 +4,4 @@
 
 - [ ] Type checks, tests, formatting and package checks pass
 - [ ] Examples and fixtures use synthetic data
-- [ ] Compatibility and migration steps are documented when applicable
+- [ ] Public API changes are documented when applicable

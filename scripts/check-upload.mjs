@@ -117,7 +117,13 @@ basicConstraints = critical,CA:FALSE
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
     }
-    const bot = Client.local(token, api.address().port, { tls: true });
+    const bot = new Client();
+    await bot.login(token, {
+      local: true,
+      port: api.address().port,
+      tls: true,
+      receive: false,
+    });
     const upload = () => bot.upload(file, { kind: "file", mime: "text/plain" });
     assert.deepEqual(await upload(), { id: "upload", kind: "file" });
     redirect = true;

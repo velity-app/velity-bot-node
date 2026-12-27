@@ -17,7 +17,7 @@ For a bug, include a failing test with a synthetic event. For an API change, inc
 
 ## Pull requests
 
-Use a Conventional Commit title such as `fix: preserve the reply key after a timeout`. Describe the observable behavior and link the issue. Use a `BREAKING CHANGE:` footer with migration steps for incompatible changes. Maintainers should keep this footer in the squash commit. Resolve review comments and obtain a fresh maintainer review after changes. Workflow, release and dependency changes need code owner review.
+Use a Conventional Commit title such as `fix: preserve the reply key after a timeout`. Describe the observable behavior and link the issue. Use a `BREAKING CHANGE:` footer describing the affected API for incompatible changes. Maintainers should keep this footer in the squash commit. Resolve review comments and obtain a fresh maintainer review after changes. Workflow, release and dependency changes need code owner review.
 
 ## Releases
 
